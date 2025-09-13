@@ -1,0 +1,191 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Adaptive LMS - Demo</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 14px; max-width: 1000px; }
+    textarea, input, select { width: 100%; }
+    .col { display:flex; gap:12px; }
+    .panel { flex:1; padding:8px; border:1px solid #ddd; border-radius:6px; min-height:180px; }
+    button { margin-top:8px; padding:8px 12px; }
+    pre { background:#f6f6f6; padding:8px; border-radius:6px; max-height:240px; overflow:auto; }
+  </style>
+</head>
+<body>
+  <h2>Adaptive LMS — Demo</h2>
+  <div class="col">
+    <div class="panel">
+      <h3>1) Upload Document (PDF or .txt)</h3>
+      <input type="file" id="fileInput" />
+      <input type="text" id="titleInput" placeholder="Optional title" />
+      <button id="uploadBtn">Upload</button>
+      <h4>Upload result</h4>
+      <pre id="uploadOut">No document uploaded yet.</pre>
+    </div>
+
+    <div class="panel">
+      <h3>2) Generate Assessment</h3>
+      <input id="docIdInput" placeholder="doc_id (from upload)" />
+      <input id="numQ" type="number" value="6" />
+      <button id="genBtn">Generate Quiz</button>
+      <h4>Quiz</h4>
+      <pre id="quizOut">No quiz generated yet.</pre>
+    </div>
+  </div>
+
+  <div style="margin-top:12px;" class="col">
+    <div class="panel">
+      <h3>3) Take Quiz</h3>
+      <input id="quizIdInput" placeholder="quiz_id" />
+      <div id="quizForm"></div>
+      <button id="submitQuizBtn">Submit Answers</button>
+      <h4>Result</h4>
+      <pre id="quizResult">—</pre>
+    </div>
+
+    <div class="panel">
+      <h3>4) Analytics & Recommendations</h3>
+      <input id="userId" placeholder="user_id (any string)" />
+      <button id="analyticsBtn">Get Analytics</button>
+      <button id="recoBtn">Get Recommendations</button>
+      <h4>Analytics</h4>
+      <pre id="analyticsOut">—</pre>
+      <h4>Recommendations</h4>
+      <pre id="recoOut">—</pre>
+    </div>
+  </div>
+
+<script>
+const BASE = "http://localhost:8000";
+
+async function postForm(url, formData) {
+  const res = await fetch(BASE + url, { method: "POST", body: formData });
+  return res.json();
+}
+async function postJSON(url, body) {
+  const res = await fetch(BASE + url, { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  return res.json();
+}
+async function getJSON(url) {
+  const res = await fetch(BASE + url);
+  return res.json();
+}
+
+document.getElementById("uploadBtn").onclick = async () => {
+  const f = document.getElementById("fileInput").files[0];
+  if (!f) { alert("Choose a file"); return; }
+  const fd = new FormData();
+  fd.append("file", f);
+  fd.append("title", document.getElementById("titleInput").value || "");
+  document.getElementById("uploadOut").textContent = "Uploading...";
+  try {
+    const res = await postForm("/upload", fd);
+    document.getElementById("uploadOut").textContent = JSON.stringify(res, null, 2);
+    document.getElementById("docIdInput").value = res.doc_id;
+  } catch (e) {
+    document.getElementById("uploadOut").textContent = "Error: " + e;
+  }
+};
+
+document.getElementById("genBtn").onclick = async () => {
+  const docid = document.getElementById("docIdInput").value.trim();
+  const n = parseInt(document.getElementById("numQ").value || "6");
+  if (!docid) { alert("Provide doc_id from upload"); return; }
+  document.getElementById("quizOut").textContent = "Generating...";
+  try {
+    const fd = new FormData();
+    fd.append("doc_id", docid);
+    fd.append("num_questions", n);
+    // form POST, but backend expects form fields - use fetch directly
+    const res = await fetch(BASE + "/generate_assessment", { method: "POST", body: new URLSearchParams({doc_id: docid, num_questions: String(n)})});
+    const json = await res.json();
+    document.getElementById("quizOut").textContent = JSON.stringify(json, null, 2);
+    document.getElementById("quizIdInput").value = json.quiz_id;
+  } catch (e) {
+    document.getElementById("quizOut").textContent = "Error: " + e;
+  }
+};
+
+document.getElementById("quizIdInput").onchange = () => {
+  const qid = document.getElementById("quizIdInput").value.trim();
+  const out = document.getElementById("quizOut").textContent;
+  if (!out || out === "No quiz generated yet.") return;
+  try {
+    const quiz = JSON.parse(out);
+    if (quiz.quiz_id === qid) renderQuizForm(quiz);
+  } catch (e) {}
+};
+
+function renderQuizForm(quiz) {
+  const container = document.getElementById("quizForm");
+  container.innerHTML = "";
+  quiz.items.forEach(it => {
+    const div = document.createElement("div");
+    div.style.borderBottom = "1px dashed #ccc";
+    div.style.padding = "6px 0";
+    const q = document.createElement("div");
+    q.textContent = it.question;
+    div.appendChild(q);
+    if (it.type === "mcq") {
+      it.options.forEach(opt => {
+        const label = document.createElement("label");
+        label.style.display = "block";
+        const inp = document.createElement("input");
+        inp.type = "radio";
+        inp.name = it.id;
+        inp.value = opt;
+        label.appendChild(inp);
+        label.appendChild(document.createTextNode(" " + opt));
+        div.appendChild(label);
+      });
+    } else {
+      const ta = document.createElement("textarea");
+      ta.name = it.id;
+      ta.rows = 2;
+      div.appendChild(ta);
+    }
+    container.appendChild(div);
+  });
+}
+
+document.getElementById("submitQuizBtn").onclick = async () => {
+  const qid = document.getElementById("quizIdInput").value.trim();
+  if (!qid) { alert("quiz_id required"); return; }
+  // build answers from form
+  const form = document.getElementById("quizForm");
+  const inputs = form.querySelectorAll("input[type=radio], textarea");
+  const answers = {};
+  inputs.forEach(inp => {
+    if (inp.type === "radio") {
+      if (inp.checked) answers[inp.name] = inp.value;
+    } else {
+      answers[inp.name] = inp.value;
+    }
+  });
+  const uid = document.getElementById("userId").value.trim() || "demo_user";
+  document.getElementById("quizResult").textContent = "Submitting...";
+  try {
+    const res = await postJSON("/submit_attempt", { user_id: uid, quiz_id: qid, answers });
+    document.getElementById("quizResult").textContent = JSON.stringify(res, null, 2);
+  } catch (e) {
+    document.getElementById("quizResult").textContent = "Error: " + e;
+  }
+};
+
+document.getElementById("analyticsBtn").onclick = async () => {
+  const uid = document.getElementById("userId").value.trim() || "demo_user";
+  document.getElementById("analyticsOut").textContent = "Loading...";
+  const res = await getJSON("/analytics/" + encodeURIComponent(uid));
+  document.getElementById("analyticsOut").textContent = JSON.stringify(res, null, 2);
+};
+
+document.getElementById("recoBtn").onclick = async () => {
+  const uid = document.getElementById("userId").value.trim() || "demo_user";
+  document.getElementById("recoOut").textContent = "Loading...";
+  const res = await getJSON("/recommendations/" + encodeURIComponent(uid));
+  document.getElementById("recoOut").textContent = JSON.stringify(res, null, 2);
+};
+</script>
+</body>
+</html>
